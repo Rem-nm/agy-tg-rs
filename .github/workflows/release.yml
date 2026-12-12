@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux-x86_64:
+    name: Build & Upload (linux-x86_64)
+    # Use Ubuntu 22.04 (glibc 2.35) so the binary runs cleanly on Debian 12+, Ubuntu 22.04+, and 24.04+.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify (clippy + unit tests)
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+      - name: Build release binary (linux-x86_64)
+        run: cargo build --release --locked
+
+      - name: Package archive & checksum
+        run: |
+          chmod +x target/release/agy-tg-rs
+          tar -C target/release -czf agy-tg-rs-linux-x86_64.tar.gz agy-tg-rs
+          sha256sum agy-tg-rs-linux-x86_64.tar.gz > agy-tg-rs-linux-x86_64.tar.gz.sha256
+          tar -tzf agy-tg-rs-linux-x86_64.tar.gz
+          cat agy-tg-rs-linux-x86_64.tar.gz.sha256
+
+      - name: Create GitHub Release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              agy-tg-rs-linux-x86_64.tar.gz \
+              agy-tg-rs-linux-x86_64.tar.gz.sha256 \
+              --clobber
+          else
+            gh release create "$TAG" \
+              agy-tg-rs-linux-x86_64.tar.gz \
+              agy-tg-rs-linux-x86_64.tar.gz.sha256 \
+              --title "$TAG" \
+              --generate-notes
+          fi
