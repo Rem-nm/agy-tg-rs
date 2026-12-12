@@ -1,0 +1,55 @@
+# agy-tg-rs 示例配置（请运行 `agy-tg-rs init` 自动生成，或复制修改后通过环境变量注入 Token）
+# 安全红线：严禁在本文件写入明文 Bot Token，Token 仅通过 `chmod 600` 的 secrets.env 注入。
+
+[defaults]
+# 界面语言 / Interface language: "zh" | "en" | "ja" | "ko" | "de" | "fr" | "es" | "ru"
+language = "zh"
+agy_bin = "/root/.local/bin/agy"
+workspace = "/root"
+projects_root = "/root"
+agy_db_path = "/root/.gemini/antigravity-cli/conversation_summaries.db"
+profiles_file = "/opt/agy-tg-rs/data/conversation-profiles.json"
+lock_file = "/opt/agy-tg-rs/data/agy-tg-rs.lock"
+timeout_secs = 1800
+max_output_bytes = 20000000
+max_message_chars = 3900
+max_queue_size = 8
+# 全局单账号并发上限（遵守 Google / Antigravity 单账号个人使用合规红线）
+global_max_concurrency = 2
+allow_dangerously_skip_permissions = true
+allow_sandbox_disable = true
+
+# Bot 1：主力控制端（正常模式：底部 4 按钮 + 实时进度卡片 + 统计卡片）
+[[bots]]
+id = "main"
+name = "主力控制端 (@YourMainBot)"
+token_env = "TG_TOKEN_MAIN"
+allowed_user_ids = [123456789]
+private_only = true
+state_file = "/opt/agy-tg-rs/data/state-main.json"
+temp_dir = "/opt/agy-tg-rs/tmp/main"
+hide_main_keyboard = false
+telemetry_post_prompt = true
+default_model = "gemini-4-neon-medium"
+default_effort = "medium"
+default_mode = "accept-edits"
+default_sandbox = false
+auto_compact_pct = 65
+
+# Bot 2：极简聊天端（默认静默聊天模式，可随时 /minimal 切回正常模式）
+[[bots]]
+id = "chat"
+name = "极简聊天端 (@YourChatBot)"
+token_env = "TG_TOKEN_CHAT"
+allowed_user_ids = [123456789]
+private_only = true
+state_file = "/opt/agy-tg-rs/data/state-chat.json"
+temp_dir = "/opt/agy-tg-rs/tmp/chat"
+hide_main_keyboard = true
+telemetry_post_prompt = false
+default_model = "gemini-4-neon-low"
+default_effort = "low"
+default_mode = "accept-edits"
+default_sandbox = false
+# 可选：绑定固定会话 UUID（注释掉则自由新建/切换会话）
+# pinned_conversation_id = "00000000-0000-0000-0000-000000000001"
