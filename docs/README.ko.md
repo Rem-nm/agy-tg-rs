@@ -39,6 +39,16 @@
 curl -fsSL https://raw.githubusercontent.com/Rem-nm/agy-tg-rs/main/install.sh | bash
 ```
 
+### 프리빌드 바이너리 직접 다운로드
+
+[GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases/latest)에서 최신 릴리스 바이너리를 직접 다운로드할 수 있습니다:
+
+| 아키텍처 | 다운로드 | SHA-256 체크섬 |
+| --- | --- | --- |
+| **Linux x86_64** (`amd64`) | [agy-tg-rs-linux-x86_64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz.sha256) |
+| **Linux ARM64** (`aarch64`) | [agy-tg-rs-linux-aarch64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz.sha256) |
+| **전체 릴리스 및 체크섬** | [GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases) | [SHA256SUMS.txt](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/SHA256SUMS.txt) |
+
 ### 수동 빌드 (Rust 1.89+)
 
 ```bash

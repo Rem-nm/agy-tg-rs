@@ -39,6 +39,16 @@ Betreibt einen oder mehrere Telegram-Bots in einem **einzigen Rust-Prozess** mit
 curl -fsSL https://raw.githubusercontent.com/Rem-nm/agy-tg-rs/main/install.sh | bash
 ```
 
+### Vorgefertigte Binärdateien direkt herunterladen
+
+Laden Sie die neuesten Release-Binärdateien direkt von [GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases/latest) herunter:
+
+| Architektur | Download | SHA-256-Prüfsumme |
+| --- | --- | --- |
+| **Linux x86_64** (`amd64`) | [agy-tg-rs-linux-x86_64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz.sha256) |
+| **Linux ARM64** (`aarch64`) | [agy-tg-rs-linux-aarch64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz.sha256) |
+| **Alle Releases & Prüfsummen** | [GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases) | [SHA256SUMS.txt](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/SHA256SUMS.txt) |
+
 ### Manueller Build (Rust 1.89+)
 
 ```bash

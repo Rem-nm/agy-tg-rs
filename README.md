@@ -51,7 +51,7 @@ Run one or multiple Telegram bots inside a **single Rust process** at **~6–9 M
 
 ### Option 1: One-Line Install & Interactive Setup (Recommended)
 
-Downloads the prebuilt `linux-x86_64` Release binary (or builds from source automatically on other architectures) and launches `agy-tg-rs init`:
+Downloads the prebuilt `linux-x86_64` / `linux-aarch64` Release binary (or builds from source automatically on other architectures) and launches `agy-tg-rs init`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rem-nm/agy-tg-rs/main/install.sh | bash
@@ -65,7 +65,17 @@ cd agy-tg-rs
 ./install.sh
 ```
 
-### Option 2: Manual Build & Setup
+### Option 2: Direct Prebuilt Binary Download
+
+Download the latest release binaries directly from [GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases/latest):
+
+| Architecture | Download | SHA-256 Checksum |
+| --- | --- | --- |
+| **Linux x86_64** (`amd64`) | [agy-tg-rs-linux-x86_64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz.sha256) |
+| **Linux ARM64** (`aarch64`) | [agy-tg-rs-linux-aarch64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz.sha256) |
+| **All Releases & Checksums** | [GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases) | [SHA256SUMS.txt](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/SHA256SUMS.txt) |
+
+### Option 3: Manual Build & Setup
 
 Requires Rust **1.89+** (`rustup default stable`):
 

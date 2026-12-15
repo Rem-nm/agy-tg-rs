@@ -50,7 +50,7 @@
 
 ### 方式 1：一键安装并自动进入引导（推荐）
 
-自动优先拉取 `linux-x86_64` 预编译 Release（其他架构自动回退源码编译），安装后直接启动 `agy-tg-rs init`：
+自动优先拉取 `linux-x86_64` / `linux-aarch64` 预编译 Release（其他架构自动回退源码编译），安装后直接启动 `agy-tg-rs init`：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Rem-nm/agy-tg-rs/main/install.sh | bash
@@ -64,7 +64,17 @@ cd agy-tg-rs
 ./install.sh
 ```
 
-### 方式 2：手动编译与初始化
+### 方式 2：直接下载预编译二进制
+
+前往 [GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases/latest) 或通过下表直接下载最新版压缩包：
+
+| 平台架构 | 下载链接 | SHA-256 校验 |
+| --- | --- | --- |
+| **Linux x86_64** (`amd64`) | [agy-tg-rs-linux-x86_64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-x86_64.tar.gz.sha256) |
+| **Linux ARM64** (`aarch64`) | [agy-tg-rs-linux-aarch64.tar.gz](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz) | [`.sha256`](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/agy-tg-rs-linux-aarch64.tar.gz.sha256) |
+| **全部历史版本与校验清单** | [GitHub Releases](https://github.com/Rem-nm/agy-tg-rs/releases) | [SHA256SUMS.txt](https://github.com/Rem-nm/agy-tg-rs/releases/latest/download/SHA256SUMS.txt) |
+
+### 方式 3：手动编译与初始化
 
 要求 Rust **1.89+**（`rustup default stable`）：
 
