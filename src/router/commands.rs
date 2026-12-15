@@ -11,7 +11,6 @@ use crate::profiles::{
     append_memory_line, create_template_memory_file, is_minimal_mode, overwrite_memory_file,
     resolve_effective_profile,
 };
-use crate::router::queue::ChatJob;
 use crate::router::BotRuntime;
 use crate::telegram::render::escape_html;
 use crate::telegram::types::Message;
@@ -27,40 +26,32 @@ pub enum CommandOutcome {
     NotACommand,
 }
 
-/// Fast synchronous check for `/stop` / `🛑 Stop` so the polling loop can cancel active work immediately.
-pub fn is_stop_command(raw_text: &str) -> bool {
-    let trimmed = raw_text.trim();
-    if trimmed == "🛑 Stop" {
-        return true;
-    }
-    if !trimmed.starts_with('/') {
-        return false;
-    }
-    let raw_cmd = trimmed.split_whitespace().next().unwrap_or("");
-    let cmd = raw_cmd.split('@').next().unwrap_or("").to_ascii_lowercase();
-    matches!(cmd.as_str(), "/stop" | "/cancel")
+pub enum CommandRoute {
+    Stop,
+    Pty(&'static str),
+    BuiltIn,
+    Prompt,
 }
 
-/// Fast synchronous check for known built-in commands/shortcuts so the polling loop
-/// can spawn them asynchronously without blocking `getUpdates`.
-pub fn is_known_command_or_shortcut(raw_text: &str) -> bool {
-    let trimmed = raw_text.trim();
-    if matches!(trimmed, "✨ New" | "🛑 Stop" | "📊 Quota" | "📋 Menu") {
-        return true;
+/// Classify once, before spawning work, to keep FIFO admission and /stop ordered.
+pub fn route_command(text: &str) -> CommandRoute {
+    let trimmed = text.trim();
+    match trimmed {
+        "🛑 Stop" => return CommandRoute::Stop,
+        "✨ New" | "📊 Quota" | "📋 Menu" => return CommandRoute::BuiltIn,
+        _ if !trimmed.starts_with('/') => return CommandRoute::Prompt,
+        _ => {}
     }
-    if !trimmed.starts_with('/') {
-        return false;
-    }
-    let raw_cmd = trimmed.split_whitespace().next().unwrap_or("");
-    let cmd = raw_cmd.split('@').next().unwrap_or("").to_ascii_lowercase();
-    matches!(
-        cmd.as_str(),
+    let raw = trimmed.split_whitespace().next().unwrap_or("");
+    let cmd = raw.split('@').next().unwrap_or("").to_ascii_lowercase();
+    match cmd.as_str() {
+        "/stop" | "/cancel" => CommandRoute::Stop,
+        "/context" => CommandRoute::Pty("/context"),
+        "/compact" => CommandRoute::Pty("/compact"),
         "/start"
             | "/menu"
             | "/help"
             | "/new"
-            | "/stop"
-            | "/cancel"
             | "/status"
             | "/usage"
             | "/tokens"
@@ -78,10 +69,9 @@ pub fn is_known_command_or_shortcut(raw_text: &str) -> bool {
             | "/resume"
             | "/continue"
             | "/title"
-            | "/quota"
-            | "/context"
-            | "/compact"
-    )
+            | "/quota" => CommandRoute::BuiltIn,
+        _ => CommandRoute::Prompt,
+    }
 }
 
 pub async fn handle_command_or_shortcut(
@@ -92,14 +82,10 @@ pub async fn handle_command_or_shortcut(
     let trimmed = raw_text.trim();
     let chat_id = msg.chat.id;
 
-    // 1. Handle persistent bottom 4 English buttons
+    // Stop is handled inline by the poller.
     match trimmed {
         "✨ New" => {
             cmd_new(rt, chat_id, msg.message_id).await;
-            return CommandOutcome::Handled;
-        }
-        "🛑 Stop" => {
-            cmd_stop(rt, chat_id, msg.message_id).await;
             return CommandOutcome::Handled;
         }
         "📊 Quota" => {
@@ -135,7 +121,6 @@ pub async fn handle_command_or_shortcut(
                 .await;
         }
         "/new" => cmd_new(rt, chat_id, msg.message_id).await,
-        "/stop" | "/cancel" => cmd_stop(rt, chat_id, msg.message_id).await,
         "/status" | "/usage" | "/tokens" => {
             let s = rt.state.get_or_init_session(chat_id, &rt.bot).await;
             let q = rt.queues.pending_count(chat_id).await;
@@ -311,6 +296,19 @@ pub async fn handle_command_or_shortcut(
                     return CommandOutcome::Handled;
                 }
             };
+            if !rt.defaults.allow_sandbox_disable && next != Some(true) {
+                let _ = rt
+                    .tg
+                    .send_message(
+                        chat_id,
+                        "🔒 配置要求开启沙箱 (allow_sandbox_disable = false)",
+                        false,
+                        Some(msg.message_id),
+                        None,
+                    )
+                    .await;
+                return CommandOutcome::Handled;
+            }
             let updated = rt
                 .state
                 .mutate_session(chat_id, &rt.bot, |st| {
@@ -601,42 +599,6 @@ pub async fn handle_command_or_shortcut(
             cmd_memory(rt, chat_id, msg.message_id, arg).await;
         }
         "/quota" => cmd_quota(rt, chat_id, msg.message_id).await,
-        "/context" => {
-            let lang = rt
-                .state
-                .get_or_init_session(chat_id, &rt.bot)
-                .await
-                .effective_lang(&rt.bot);
-            let loading = lang.pick(
-                "📐 正在查询上下文分布…",
-                "📐 Inspecting context usage…",
-                "📐 コンテキスト使用状況を確認中…",
-                "📐 컨텍스트 사용량 조회 중…",
-                "📐 Kontextnutzung wird geprüft…",
-                "📐 Inspection du contexte…",
-                "📐 Consultando uso de contexto…",
-                "📐 Проверка использования контекста…",
-            );
-            enqueue_pty_tool(rt, chat_id, msg.message_id, "/context", loading).await;
-        }
-        "/compact" => {
-            let lang = rt
-                .state
-                .get_or_init_session(chat_id, &rt.bot)
-                .await
-                .effective_lang(&rt.bot);
-            let loading = lang.pick(
-                "🗜 正在压缩当前会话上下文…",
-                "🗜 Compacting conversation context…",
-                "🗜 会話コンテキストを圧縮中…",
-                "🗜 대화 컨텍스트 압축 중…",
-                "🗜 Kontext wird komprimiert…",
-                "🗜 Compaction du contexte en cours…",
-                "🗜 Compactando el contexto…",
-                "🗜 Сжатие контекста диалога…",
-            );
-            enqueue_pty_tool(rt, chat_id, msg.message_id, "/compact", loading).await;
-        }
         // Unknown slash command: pass through to AGY as a prompt (e.g. /plan, /grill-me, /rem)
         _ => return CommandOutcome::NotACommand,
     }
@@ -902,8 +864,13 @@ pub async fn cmd_new(rt: &BotRuntime, chat_id: i64, reply_to: i64) {
         .await;
 }
 
-pub async fn cmd_stop(rt: &BotRuntime, chat_id: i64, reply_to: i64) {
-    let (had_active, dropped) = rt.queues.stop_chat(chat_id).await;
+pub async fn send_stop_reply(
+    rt: &BotRuntime,
+    chat_id: i64,
+    reply_to: i64,
+    had_active: bool,
+    dropped: usize,
+) {
     let lang = rt
         .state
         .get_or_init_session(chat_id, &rt.bot)
@@ -1016,27 +983,6 @@ pub async fn cmd_quota(rt: &BotRuntime, chat_id: i64, reply_to: i64) {
         let _ = rt
             .tg
             .send_message(chat_id, &final_html, true, Some(reply_to), None)
-            .await;
-    }
-}
-
-pub async fn enqueue_pty_tool(
-    rt: &BotRuntime,
-    chat_id: i64,
-    reply_to: i64,
-    slash_cmd: &str,
-    loading_msg: &str,
-) {
-    let job = ChatJob::PtySlash {
-        chat_id,
-        reply_to,
-        slash_cmd: slash_cmd.to_string(),
-        loading_msg: loading_msg.to_string(),
-    };
-    if let Err(reason) = rt.queues.enqueue(rt.clone(), job).await {
-        let _ = rt
-            .tg
-            .send_message(chat_id, &reason, false, Some(reply_to), None)
             .await;
     }
 }

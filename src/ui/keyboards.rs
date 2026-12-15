@@ -115,7 +115,7 @@ pub fn main_menu_keyboard(
     session: &ChatSession,
 ) -> ReplyMarkup {
     let lang = session.effective_lang(bot);
-    let sb = if session.settings.sandbox {
+    let sb = if defaults.sandbox_enabled(session.settings.sandbox) {
         lang.pick("🔒 沙箱：开", "🔒 Sandbox: ON", "🔒 サンドボックス: ON", "🔒 샌드박스: ON", "🔒 Sandbox: AN", "🔒 Sandbox : ON", "🔒 Sandbox: SÍ", "🔒 Песочница: ВКЛ")
     } else {
         lang.pick("🔓 沙箱：关", "🔓 Sandbox: OFF", "🔓 サンドボックス: OFF", "🔓 샌드박스: OFF", "🔓 Sandbox: AUS", "🔓 Sandbox : OFF", "🔓 Sandbox: NO", "🔓 Песочница: ВЫКЛ")

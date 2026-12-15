@@ -7,7 +7,7 @@ use crate::models::{
 use crate::profiles::{
     create_template_memory_file, is_minimal_mode, list_memory_files, resolve_effective_profile,
 };
-use crate::router::commands::{cmd_new, cmd_quota, cmd_stop, enqueue_pty_tool};
+use crate::router::commands::{cmd_new, cmd_quota};
 use crate::router::BotRuntime;
 use crate::telegram::render::escape_html;
 use crate::telegram::types::CallbackQuery;
@@ -27,12 +27,6 @@ pub async fn handle_callback(rt: BotRuntime, cb: CallbackQuery) {
     let chat_id = msg.chat.id;
     let msg_id = msg.message_id;
 
-    if data == "act:stop" {
-        rt.tg.answer_callback_query(&cb.id, Some("🛑")).await;
-        cmd_stop(&rt, chat_id, msg_id).await;
-        return;
-    }
-
     if data == "act:close" {
         rt.tg.answer_callback_query(&cb.id, None).await;
         rt.tg.delete_message(chat_id, msg_id).await;
@@ -51,27 +45,6 @@ pub async fn handle_callback(rt: BotRuntime, cb: CallbackQuery) {
         return;
     }
 
-    if data == "act:compact" {
-        let lang = rt
-            .state
-            .get_or_init_session(chat_id, &rt.bot)
-            .await
-            .effective_lang(&rt.bot);
-        rt.tg.answer_callback_query(&cb.id, Some("🗜")).await;
-        let loading = lang.pick(
-            "🗜 正在压缩当前会话上下文…",
-            "🗜 Compacting conversation context…",
-            "🗜 会話コンテキストを圧縮中…",
-            "🗜 대화 컨텍스트 압축 중…",
-            "🗜 Kontext wird komprimiert…",
-            "🗜 Compaction du contexte en cours…",
-            "🗜 Compactando el contexto…",
-            "🗜 Сжатие контекста диалога…",
-        );
-        enqueue_pty_tool(&rt, chat_id, msg_id, "/compact", loading).await;
-        return;
-    }
-
     if data == "act:status" {
         rt.tg.answer_callback_query(&cb.id, None).await;
         let s = rt.state.get_or_init_session(chat_id, &rt.bot).await;
@@ -85,6 +58,12 @@ pub async fn handle_callback(rt: BotRuntime, cb: CallbackQuery) {
     }
 
     if data == "act:toggle_sandbox" {
+        if !rt.defaults.allow_sandbox_disable {
+            rt.tg
+                .answer_callback_query(&cb.id, Some("🔒 Sandbox required by config"))
+                .await;
+            return;
+        }
         let updated = rt
             .state
             .mutate_session(chat_id, &rt.bot, |st| st.settings.sandbox = !st.settings.sandbox)

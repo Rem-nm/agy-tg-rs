@@ -8,11 +8,11 @@ pub fn is_authorized(bot: &BotConfig, user_id: i64, chat_type: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn sample_bot(private_only: bool) -> BotConfig {
+    pub(in crate::router) fn sample_bot(private_only: bool) -> BotConfig {
         BotConfig {
             id: "test".into(),
             name: "test".into(),

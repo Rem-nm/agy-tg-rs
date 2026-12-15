@@ -79,6 +79,18 @@ agy-tg-rs init --dir /opt/agy-tg-rs
 
 ---
 
+## Security defaults and upgrades
+
+The bridge passes `--sandbox` to AGY for prompts and keeps permission checks enabled by default. Both `allow_sandbox_disable` and `allow_dangerously_skip_permissions` in `[defaults]` default to `false`. While sandbox disabling is forbidden, `/sandbox off` and saved sessions cannot turn it off.
+
+**Review existing configurations after upgrading.** Older versions of `init` set both options to `true`. These settings still work. With both enabled, a session with the sandbox off passes `--dangerously-skip-permissions`, allowing commands or file changes without approval. This includes new sessions where `default_sandbox` is false or omitted. To adopt the safe defaults, set both options to `false` and each bot's `default_sandbox` to `true`.
+
+On Unix, use `chmod 600 secrets.env`. The loader warns about any group or other permissions. Incoming media is limited to 20 MiB per file and created with mode `0600` on Unix.
+
+When a queue fills, each bot retries locally and keeps polling until it has 1,000 tracked updates. The state file’s `updateOffset` advances only through consecutive completed or deliberately ignored updates. The bot temporarily stores unfinished messages in a `.pending` file next to the state file (mode `0600` on Unix) for replay after a restart. It removes the file once work is complete.
+
+If a checkpoint write fails, polling continues and the bot retries the write. A restart can repeat work whose completion was not recorded. If the `.pending` file also cannot be written, a crash before storage recovers can lose updates held only in memory.
+
 ## Commands Reference
 
 | Command | Description |

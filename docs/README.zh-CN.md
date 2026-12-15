@@ -77,6 +77,18 @@ agy-tg-rs init --dir /opt/agy-tg-rs
 
 ---
 
+## 安全默认值与升级
+
+处理提示词时，桥接程序默认向 AGY 传入 `--sandbox`，保留权限检查。`[defaults]` 中的 `allow_sandbox_disable` 和 `allow_dangerously_skip_permissions` 均默认为 `false`。禁止关闭沙箱时，`/sandbox off`、菜单按钮和旧会话设置都无法关闭它。
+
+**升级后请检查旧配置。** 旧版 `init` 会把这两项写成 `true`，升级后显式配置仍然生效。如果两项均为 `true` 且会话关闭沙箱，程序会传入 `--dangerously-skip-permissions`，AGY 可能未经确认就执行命令或修改文件。此时，Bot 的 `default_sandbox` 设为 `false` 或省略都会让新会话关闭沙箱。要采用安全默认值，请将两项许可设为 `false`，并将各 Bot 的 `default_sandbox` 设为 `true`。
+
+Unix 下请执行 `chmod 600 secrets.env`。如果组或其他用户拥有任何权限，加载时将输出警告。接收的媒体文件每个最多 20 MiB，Unix 下以 `0600` 创建。
+
+Bot 在队列满时本地重试，并继续拉取后续更新，直到每个 Bot 的追踪记录达到 1000 条。状态文件中的 `updateOffset` 只推进到按顺序处理完毕或明确忽略的更新。Bot 在状态文件旁的 `.pending` 文件中暂存未完成的消息内容（Unix 权限 `0600`），供重启时重放，处理完毕后删除该文件。
+
+检查点写入失败时，Bot 继续轮询并重试写入。崩溃重启可能重复执行尚未记录完成的任务。若 `.pending` 也无法写入，恢复写入前崩溃可能丢失仅保存在内存中的更新。
+
 ## 常用命令速查
 
 | 命令 | 说明 |

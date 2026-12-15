@@ -290,8 +290,9 @@ pub fn render_config_toml(
          max_message_chars = 3900\n\
          max_queue_size = 8\n\
          global_max_concurrency = 2\n\
-         allow_dangerously_skip_permissions = true\n\
-         allow_sandbox_disable = true\n",
+         # WARNING: enabling both flags skips permission checks in unsandboxed sessions.\n\
+         allow_dangerously_skip_permissions = false\n\
+         allow_sandbox_disable = false\n",
         toml_string(language.code()),
         toml_string(&agy_bin.display().to_string()),
         toml_string(&workspace.display().to_string()),
@@ -327,7 +328,7 @@ pub fn render_bot_toml_block(install_dir: &Path, b: &InitBotSpec) -> String {
          default_model = {}\n\
          default_effort = {}\n\
          default_mode = \"accept-edits\"\n\
-         default_sandbox = false\n",
+         default_sandbox = true\n",
         toml_string(&b.id),
         toml_string(&b.name),
         toml_string(&b.token_env),
@@ -651,6 +652,19 @@ pub async fn run_init_wizard(install_dir: PathBuf) -> Result<()> {
 
     println!("  ✅ secrets.env (chmod 600): {}", env_path.display());
     println!("  ✅ config.toml (chmod 600): {}", config_path.display());
+    println!(
+        "  🔒 {}\n     allow_sandbox_disable = false, allow_dangerously_skip_permissions = false",
+        lang.pick(
+            "默认强制开启沙箱并保留权限检查。两个开关都改为 true 后，关闭沙箱的会话将跳过权限检查。",
+            "Sandbox and permission checks are on by default. Setting both flags to true skips permission checks in unsandboxed sessions.",
+            "既定でサンドボックスと権限確認が有効です。両方を true にすると、サンドボックス外では権限確認を省略します。",
+            "기본적으로 샌드박스와 권한 검사가 켜집니다. 둘 다 true로 설정하면 샌드박스 밖에서 권한 검사를 건너뜁니다.",
+            "Sandbox und Berechtigungsprüfung sind standardmäßig aktiv. Mit beiden Optionen auf true entfällt die Prüfung außerhalb der Sandbox.",
+            "Le bac à sable et les contrôles sont actifs par défaut. Avec les deux options à true, les contrôles sont ignorés hors du bac à sable.",
+            "El aislamiento y los permisos están activos por defecto. Con ambas opciones en true se omiten los controles fuera del entorno aislado.",
+            "Песочница и проверка прав включены по умолчанию. Если обе настройки равны true, вне песочницы проверка прав пропускается.",
+        )
+    );
 
     // Step 4
     println!(
@@ -1367,6 +1381,9 @@ mod tests {
 
         let resolved = ResolvedConfig::load(&cfg_path, Some(&env_path)).unwrap();
         assert_eq!(resolved.defaults.language, Lang::De);
+        assert!(!resolved.defaults.allow_sandbox_disable);
+        assert!(!resolved.defaults.allow_dangerously_skip_permissions);
+        assert!(resolved.bots.iter().all(|bot| bot.default_sandbox));
         assert_eq!(resolved.bots.len(), 2);
         assert_eq!(resolved.bots[0].language, Lang::De);
         assert_eq!(resolved.bots[0].auto_compact_pct, Some(65));

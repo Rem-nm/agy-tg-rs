@@ -74,7 +74,6 @@ pub async fn execute_pty_slash_job(
     chat_id: i64,
     reply_to: i64,
     slash_cmd: &str,
-    loading_msg: &str,
     cancel: CancellationToken,
 ) {
     if cancel.is_cancelled() {
@@ -121,6 +120,29 @@ pub async fn execute_pty_slash_job(
         .filter(|p| p.is_dir())
         .unwrap_or_else(|| rt.bot.workspace.clone());
 
+    let loading_msg = if slash_cmd == "/context" {
+        lang.pick(
+            "📐 正在查询上下文分布…",
+            "📐 Inspecting context usage…",
+            "📐 コンテキスト使用状況を確認中…",
+            "📐 컨텍스트 사용량 조회 중…",
+            "📐 Kontextnutzung wird geprüft…",
+            "📐 Inspection du contexte…",
+            "📐 Consultando uso de contexto…",
+            "📐 Проверка использования контекста…",
+        )
+    } else {
+        lang.pick(
+            "🗜 正在压缩当前会话上下文…",
+            "🗜 Compacting conversation context…",
+            "🗜 会話コンテキストを圧縮中…",
+            "🗜 대화 컨텍스트 압축 중…",
+            "🗜 Kontext wird komprimiert…",
+            "🗜 Compaction du contexte en cours…",
+            "🗜 Compactando el contexto…",
+            "🗜 Сжатие контекста диалога…",
+        )
+    };
     let placeholder = rt
         .tg
         .send_message(chat_id, loading_msg, false, Some(reply_to), None)

@@ -2,18 +2,58 @@ use anyhow::{anyhow, Context, Result};
 use reqwest::multipart;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 
 use crate::telegram::types::{
     ApiResponse, BotCommand, Message, ReactionTypeEmoji, ReplyMarkup, TgFile, Update, User,
 };
+
+const MAX_DOWNLOAD_BYTES: u64 = 20 * 1024 * 1024;
+
+fn check_download_size(size: u64, limit: u64) -> Result<()> {
+    if size > limit {
+        anyhow::bail!("attachment exceeds download limit of {limit} bytes");
+    }
+    Ok(())
+}
+
+// Keep cleanup armed across awaits, including cancellation by /stop.
+struct PartialDownload(Option<PathBuf>);
+
+impl Drop for PartialDownload {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            if let Err(e) = std::fs::remove_file(path) {
+                tracing::warn!(error = %e, "failed to remove partial download");
+            }
+        }
+    }
+}
+
+fn create_download(path: PathBuf) -> std::io::Result<(PartialDownload, tokio::fs::File)> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(&path)?;
+    Ok((PartialDownload(Some(path)), tokio::fs::File::from_std(file)))
+}
 
 #[derive(Clone)]
 pub struct TelegramClient {
     token: String,
     http: reqwest::Client,
     poll_http: reqwest::Client,
+    #[cfg(test)]
+    test_server: Option<std::net::SocketAddr>,
 }
 
 impl TelegramClient {
@@ -36,10 +76,27 @@ impl TelegramClient {
             token,
             http,
             poll_http,
+            #[cfg(test)]
+            test_server: None,
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(server: std::net::SocketAddr) -> Self {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        Self {
+            token: String::new(),
+            poll_http: http.clone(),
+            http,
+            test_server: Some(server),
+        }
+    }
+
     fn api_url(&self, method: &str) -> String {
+        #[cfg(test)]
+        if let Some(server) = self.test_server {
+            return format!("http://{server}/{method}");
+        }
         format!("https://api.telegram.org/bot{}/{}", self.token, method)
     }
 
@@ -96,10 +153,16 @@ impl TelegramClient {
         self.call_json("getMe", &json!({})).await
     }
 
-    pub async fn get_updates(&self, offset: i64, timeout_secs: u64) -> Result<Vec<Update>> {
+    pub async fn get_updates(
+        &self,
+        offset: i64,
+        limit: usize,
+        timeout_secs: u64,
+    ) -> Result<Vec<Update>> {
         let url = self.api_url("getUpdates");
         let body = json!({
             "offset": offset,
+            "limit": limit,
             "timeout": timeout_secs,
             "allowed_updates": ["message", "callback_query"]
         });
@@ -315,6 +378,9 @@ impl TelegramClient {
         let info: TgFile = self
             .call_json("getFile", &json!({ "file_id": file_id }))
             .await?;
+        if let Some(size) = info.file_size {
+            check_download_size(size, MAX_DOWNLOAD_BYTES)?;
+        }
         let fp = info
             .file_path
             .ok_or_else(|| anyhow!("getFile returned empty file_path"))?;
@@ -324,17 +390,37 @@ impl TelegramClient {
             .send()
             .await
             .map_err(|e| self.sanitize_reqwest_err("file download failed", e))?;
+        self.save_download(resp, dest_path, MAX_DOWNLOAD_BYTES)
+            .await
+    }
+
+    async fn save_download(
+        &self,
+        mut resp: reqwest::Response,
+        dest_path: &Path,
+        limit: u64,
+    ) -> Result<()> {
         if !resp.status().is_success() {
             return Err(anyhow!("file download failed (HTTP {})", resp.status()));
         }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| self.sanitize_reqwest_err("file download read body failed", e))?;
-        if let Some(parent) = dest_path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
+        if let Some(size) = resp.content_length() {
+            check_download_size(size, limit)?;
         }
-        tokio::fs::write(dest_path, &bytes).await?;
+        let path = dest_path.to_owned();
+        let (mut partial, mut file) =
+            tokio::task::spawn_blocking(move || create_download(path)).await??;
+        let mut received = 0u64;
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| self.sanitize_reqwest_err("file download read body failed", e))?
+        {
+            received = received.saturating_add(chunk.len() as u64);
+            check_download_size(received, limit)?;
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        partial.0 = None;
         Ok(())
     }
 
@@ -382,6 +468,73 @@ fn strip_html_tags(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn response(payload: &'static str) -> reqwest::Response {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 1024];
+            let _ = socket.read(&mut buf).await.unwrap();
+            socket.write_all(payload.as_bytes()).await.unwrap();
+        });
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap()
+            .get(format!("http://{addr}/"))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn limits_streamed_downloads_and_preserves_existing_files() {
+        let dir = std::env::temp_dir().join(format!("agy-download-{}", std::process::id()));
+        let path = dir.join("attachment");
+        let client = TelegramClient::new("test".into()).unwrap();
+        let oversized = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde";
+        let chunked =
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n";
+        for payload in [oversized, chunked] {
+            let err = client
+                .save_download(response(payload).await, &path, 4)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("exceeds download limit"));
+            assert!(!path.exists());
+        }
+        let truncated = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc";
+        assert!(client
+            .save_download(response(truncated).await, &path, 4)
+            .await
+            .is_err());
+        assert!(!path.exists());
+
+        let (guard, file) = create_download(path.clone()).unwrap();
+        drop(file);
+        drop(guard);
+        assert!(!path.exists());
+
+        client
+            .save_download(response(chunked).await, &path, 5)
+            .await
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let other = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nxyz";
+        assert!(client
+            .save_download(response(other).await, &path, 5)
+            .await
+            .is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"abcde");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn truncates_utf8_without_panicking_and_redacts_token() {

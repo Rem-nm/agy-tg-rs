@@ -2,7 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::Notify;
+use tokio::sync::{oneshot, Notify};
 use tokio_util::sync::CancellationToken;
 
 use crate::router::job::{execute_incoming_message_job, execute_pty_slash_job};
@@ -18,8 +18,7 @@ pub enum ChatJob {
     PtySlash {
         chat_id: i64,
         reply_to: i64,
-        slash_cmd: String,
-        loading_msg: String,
+        slash_cmd: &'static str,
     },
 }
 
@@ -35,7 +34,7 @@ impl ChatJob {
 struct ChatQueueState {
     running: bool,
     active_cancel: Option<CancellationToken>,
-    pending: VecDeque<ChatJob>,
+    pending: VecDeque<(ChatJob, oneshot::Sender<()>)>,
 }
 
 pub struct ChatQueueManager {
@@ -48,15 +47,16 @@ pub struct ChatQueueManager {
 struct WorkerGuard {
     queues: Arc<ChatQueueManager>,
     chat_id: i64,
+    finished: bool,
 }
 
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.queues.chats.lock() {
-            if let Some(entry) = guard.get_mut(&self.chat_id) {
-                entry.running = false;
-                entry.active_cancel = None;
-            }
+        // An idle worker already released its slot under the queue lock.
+        // On panic, close the pending receipts so the poller can retry them.
+        if !self.finished {
+            let mut chats = self.queues.chats.lock().unwrap_or_else(|e| e.into_inner());
+            chats.remove(&self.chat_id);
         }
         if self.queues.active_workers.fetch_sub(1, Ordering::SeqCst) == 1 {
             self.queues.idle_notify.notify_waiters();
@@ -79,7 +79,9 @@ impl ChatQueueManager {
         guard.get(&chat_id).map(|s| s.pending.len()).unwrap_or(0)
     }
 
-    pub async fn enqueue(&self, rt: BotRuntime, job: ChatJob) -> Result<(), String> {
+    /// None means full. Only a completed worker sends the receipt.
+    pub fn enqueue(&self, rt: BotRuntime, job: ChatJob) -> Option<oneshot::Receiver<()>> {
+        let (done, receipt) = oneshot::channel();
         let chat_id = job.chat_id();
         let should_spawn = {
             let mut guard = self.chats.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,12 +91,9 @@ impl ChatQueueManager {
                 pending: VecDeque::new(),
             });
             if entry.pending.len() >= self.max_queue_size {
-                return Err(format!(
-                    "⚠️ 队列已满（最多排队 {} 条），请等待当前任务完成或发送 /stop。",
-                    self.max_queue_size
-                ));
+                return None;
             }
-            entry.pending.push_back(job);
+            entry.pending.push_back((job, done));
             if !entry.running {
                 entry.running = true;
                 true
@@ -108,13 +107,11 @@ impl ChatQueueManager {
             let guard = WorkerGuard {
                 queues: rt.queues.clone(),
                 chat_id,
+                finished: false,
             };
-            tokio::spawn(async move {
-                let _guard = guard;
-                run_chat_worker(rt, chat_id).await;
-            });
+            tokio::spawn(run_chat_worker(rt, guard));
         }
-        Ok(())
+        Some(receipt)
     }
 
     /// Cancels the active job for `chat_id` and drops any queued tasks.
@@ -165,9 +162,10 @@ impl ChatQueueManager {
     }
 }
 
-async fn run_chat_worker(rt: BotRuntime, chat_id: i64) {
+async fn run_chat_worker(rt: BotRuntime, mut worker: WorkerGuard) {
+    let chat_id = worker.chat_id;
     loop {
-        let (next_job, cancel) = {
+        let ((next_job, done), cancel) = {
             let mut guard = rt.queues.chats.lock().unwrap_or_else(|e| e.into_inner());
             let Some(entry) = guard.get_mut(&chat_id) else {
                 break;
@@ -177,6 +175,7 @@ async fn run_chat_worker(rt: BotRuntime, chat_id: i64) {
                 entry.active_cancel = Some(token.clone());
                 (job, token)
             } else {
+                worker.finished = true;
                 entry.running = false;
                 entry.active_cancel = None;
                 break;
@@ -185,17 +184,18 @@ async fn run_chat_worker(rt: BotRuntime, chat_id: i64) {
 
         match next_job {
             ChatJob::IncomingMessage { msg, .. } => {
-                execute_incoming_message_job(&rt, *msg, cancel).await;
+                execute_incoming_message_job(&rt, *msg, cancel.clone()).await;
             }
             ChatJob::PtySlash {
                 chat_id,
                 reply_to,
                 slash_cmd,
-                loading_msg,
             } => {
-                execute_pty_slash_job(&rt, chat_id, reply_to, &slash_cmd, &loading_msg, cancel)
-                    .await;
+                execute_pty_slash_job(&rt, chat_id, reply_to, slash_cmd, cancel.clone()).await;
             }
+        }
+        if !cancel.is_cancelled() {
+            let _ = done.send(());
         }
     }
 }

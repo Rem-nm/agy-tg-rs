@@ -194,9 +194,9 @@ fn build_cli_args(defaults: &DefaultsConfig, req: &AgyRunRequest, omit_effort: b
         args.push(req.settings.mode.trim().to_string());
     }
 
-    if req.settings.sandbox {
+    if defaults.sandbox_enabled(req.settings.sandbox) {
         args.push("--sandbox".to_string());
-    } else if defaults.allow_dangerously_skip_permissions && defaults.allow_sandbox_disable {
+    } else if defaults.allow_dangerously_skip_permissions {
         args.push("--dangerously-skip-permissions".to_string());
     }
 
@@ -942,6 +942,40 @@ mod tests {
         assert_eq!(res.tool_calls, 1);
         assert_eq!(res.duration_ms, 3400);
         assert_eq!(res.session_duration_ms, Some(841_423_700));
+    }
+
+    #[test]
+    fn sandbox_policy_covers_legacy_sessions_and_explicit_opt_in() {
+        for (disable, skip, requested, sandbox, bypass) in [
+            (false, false, false, true, false),
+            (false, true, false, true, false),
+            (true, false, false, false, false),
+            (true, true, false, false, true),
+            (true, true, true, true, false),
+        ] {
+            let defaults: DefaultsConfig = toml::from_str(&format!(
+                "allow_sandbox_disable = {disable}\nallow_dangerously_skip_permissions = {skip}"
+            ))
+            .unwrap();
+            let req = AgyRunRequest {
+                settings: SessionSettings {
+                    sandbox: requested,
+                    ..Default::default()
+                },
+                workspace: PathBuf::new(),
+                conversation_id: None,
+                prompt: String::new(),
+                auto_compact_pct: None,
+            };
+            for retry in [false, true] {
+                let args = build_cli_args(&defaults, &req, retry);
+                assert_eq!(args.iter().any(|a| a == "--sandbox"), sandbox);
+                assert_eq!(
+                    args.iter().any(|a| a == "--dangerously-skip-permissions"),
+                    bypass
+                );
+            }
+        }
     }
 
     #[test]

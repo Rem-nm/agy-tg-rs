@@ -16,8 +16,10 @@ max_message_chars = 3900
 max_queue_size = 8
 # 全局单账号并发上限（遵守 Google / Antigravity 单账号个人使用合规红线）
 global_max_concurrency = 2
-allow_dangerously_skip_permissions = true
-allow_sandbox_disable = true
+# 默认强制沙箱并保留权限检查。两个开关同时设为 true 且会话关闭沙箱时，
+# AGY 将跳过权限检查，可能直接执行命令或修改文件。
+allow_dangerously_skip_permissions = false
+allow_sandbox_disable = false
 
 # Bot 1：主力控制端（正常模式：底部 4 按钮 + 实时进度卡片 + 统计卡片）
 [[bots]]
@@ -33,7 +35,7 @@ telemetry_post_prompt = true
 default_model = "gemini-4-neon-medium"
 default_effort = "medium"
 default_mode = "accept-edits"
-default_sandbox = false
+default_sandbox = true
 auto_compact_pct = 65
 
 # Bot 2：极简聊天端（默认静默聊天模式，可随时 /minimal 切回正常模式）
@@ -50,6 +52,6 @@ telemetry_post_prompt = false
 default_model = "gemini-4-neon-low"
 default_effort = "low"
 default_mode = "accept-edits"
-default_sandbox = false
+default_sandbox = true
 # 可选：绑定固定会话 UUID（注释掉则自由新建/切换会话）
 # pinned_conversation_id = "00000000-0000-0000-0000-000000000001"

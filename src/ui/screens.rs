@@ -81,7 +81,7 @@ pub fn main_menu_text(bot: &BotConfig, defaults: &DefaultsConfig, session: &Chat
             escape_html(&session.settings.effort)
         )
     };
-    let sb = if session.settings.sandbox {
+    let sb = if defaults.sandbox_enabled(session.settings.sandbox) {
         lang.pick("开启", "ON", "ON", "ON", "AN", "ON", "SÍ", "ВКЛ")
     } else {
         lang.pick("关闭", "OFF", "OFF", "OFF", "AUS", "OFF", "NO", "ВЫКЛ")

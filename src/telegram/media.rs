@@ -38,9 +38,8 @@ pub async fn resolve_incoming_prompt(
             let ts = Utc::now().timestamp_millis();
             let suffix: String = best.file_id.chars().rev().take(8).collect();
             let dest = chat_dir.join(format!("photo_{ts}_{suffix}.jpg"));
-            if tg.download_file(&best.file_id, &dest).await.is_ok() {
-                parts.push(format!("Please analyze this image: {}", dest.display()));
-            }
+            tg.download_file(&best.file_id, &dest).await?;
+            parts.push(format!("Please analyze this image: {}", dest.display()));
         }
     }
 
@@ -53,9 +52,8 @@ pub async fn resolve_incoming_prompt(
             .replace(['/', '\\', '\0'], "_");
         let ts = Utc::now().timestamp_millis();
         let dest = chat_dir.join(format!("doc_{ts}_{safe_name}"));
-        if tg.download_file(&doc.file_id, &dest).await.is_ok() {
-            parts.push(format!("Attached file saved at: {}", dest.display()));
-        }
+        tg.download_file(&doc.file_id, &dest).await?;
+        parts.push(format!("Attached file saved at: {}", dest.display()));
     }
 
     // Handle Telegram Sticker (custom feature preserved from agy-telegram!)

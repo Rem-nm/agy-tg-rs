@@ -36,12 +36,19 @@ pub struct DefaultsConfig {
     pub max_queue_size: usize,
     #[serde(default = "default_global_max_concurrency")]
     pub global_max_concurrency: usize,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub allow_dangerously_skip_permissions: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub allow_sandbox_disable: bool,
     #[serde(default)]
     pub language: Lang,
+}
+
+impl DefaultsConfig {
+    // Apply the global policy even to sessions saved before the policy changed.
+    pub fn sandbox_enabled(&self, requested: bool) -> bool {
+        requested || !self.allow_sandbox_disable
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -121,18 +128,58 @@ pub struct ResolvedConfig {
     pub bots: Vec<BotConfig>,
 }
 
+#[cfg(unix)]
+fn env_permission_warning(path: &Path, mode: u32) -> Option<String> {
+    (mode & 0o077 != 0).then(|| {
+        format!(
+            "SECURITY WARNING: env file {:?} has mode {:04o}. Group or other users have access. Run chmod 600 on this file.",
+            path, mode & 0o7777
+        )
+    })
+}
+
+fn open_env(path: &Path) -> std::io::Result<dotenvy::Iter<std::fs::File>> {
+    let file = std::fs::File::open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(warning) = env_permission_warning(path, file.metadata()?.permissions().mode()) {
+            // The init and add-bot wizards also load configs before tracing is initialized.
+            eprintln!("{warning}");
+        }
+    }
+    Ok(dotenvy::from_read_iter(file))
+}
+
+// Match dotenvy's nearest-file search, retaining the path to check the opened file.
+fn find_dotenv(dir: &Path) -> Option<PathBuf> {
+    for parent in dir.ancestors() {
+        let path = parent.join(".env");
+        match path.metadata() {
+            Ok(meta) if meta.is_file() => return Some(path),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 impl ResolvedConfig {
     pub fn load(config_path: &Path, env_file: Option<&Path>) -> Result<Self> {
         let mut env_map = std::collections::HashMap::<String, String>::new();
         if let Some(env_path) = env_file {
-            let iter = dotenvy::from_path_iter(env_path)
+            let iter = open_env(env_path)
                 .with_context(|| format!("failed to load env file {}", env_path.display()))?;
             for item in iter {
                 let (k, v) = item
                     .with_context(|| format!("invalid entry in env file {}", env_path.display()))?;
                 env_map.insert(k, v);
             }
-        } else if let Ok(iter) = dotenvy::dotenv_iter() {
+        } else if let Some(iter) = std::env::current_dir()
+            .ok()
+            .and_then(|dir| find_dotenv(&dir))
+            .and_then(|path| open_env(&path).ok())
+        {
             for (k, v) in iter.flatten() {
                 env_map.entry(k).or_insert(v);
             }
@@ -220,7 +267,7 @@ impl ResolvedConfig {
                 default_model: b.default_model,
                 default_effort: b.default_effort,
                 default_mode: b.default_mode,
-                default_sandbox: b.default_sandbox,
+                default_sandbox: parsed.defaults.sandbox_enabled(b.default_sandbox),
                 auto_compact_pct: b.auto_compact_pct,
                 pinned_conversation_id: b.pinned_conversation_id,
                 state_file: b.state_file,
@@ -312,6 +359,32 @@ fn validate_executable(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn omitted_flags_and_example_enforce_sandbox() {
+        let defaults: DefaultsConfig = toml::from_str("").unwrap();
+        let example: AppConfig = toml::from_str(include_str!("../config.example.toml")).unwrap();
+        for config in [defaults, example.defaults] {
+            assert!(!config.allow_dangerously_skip_permissions);
+            assert!(!config.allow_sandbox_disable);
+            assert!(config.sandbox_enabled(false));
+        }
+        assert!(example.bots.iter().all(|bot| bot.default_sandbox));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn env_warning_covers_every_group_and_other_permission() {
+        let path = Path::new("secrets.env");
+        for mode in [0o400, 0o600, 0o100700] {
+            assert!(env_permission_warning(path, mode).is_none());
+        }
+        for mode in [0o640, 0o620, 0o610, 0o604, 0o602, 0o601, 0o100644] {
+            let warning = env_permission_warning(path, mode).unwrap();
+            assert!(warning.contains("secrets.env"));
+            assert!(warning.contains("chmod 600"));
+        }
+    }
 
     #[test]
     fn rejects_missing_agy_bin_and_duplicate_state_file() {
@@ -462,6 +535,14 @@ temp_dir = "/tmp/t_env_override"
         .unwrap();
 
         let resolved = ResolvedConfig::load(&cfg_path, Some(&env_path)).unwrap();
+        assert!(resolved.bots[0].default_sandbox);
+        let legacy = std::fs::read_to_string(&cfg_path).unwrap().replace(
+            "[defaults]",
+            "[defaults]\nallow_dangerously_skip_permissions = true\nallow_sandbox_disable = true",
+        );
+        std::fs::write(&cfg_path, legacy).unwrap();
+        let legacy = ResolvedConfig::load(&cfg_path, Some(&env_path)).unwrap();
+        assert!(!legacy.bots[0].default_sandbox);
         assert_eq!(resolved.bots[0].token, "fresh_env_file_token");
         // Verify process environment was NOT mutated by --env-file loading.
         assert_eq!(

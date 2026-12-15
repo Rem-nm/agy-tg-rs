@@ -187,13 +187,16 @@ impl StateStore {
     }
 
     pub async fn set_update_offset(&self, offset: i64) -> Result<()> {
-        {
-            let mut guard = self.inner.write().await;
-            if offset > guard.update_offset {
-                guard.update_offset = offset;
-            }
+        let _persist_guard = self.persist_lock.lock().await;
+        let mut snapshot = self.inner.read().await.clone();
+        if offset <= snapshot.update_offset {
+            return Ok(());
         }
-        self.persist().await
+        snapshot.update_offset = offset;
+        // Keep the in-memory checkpoint consistent with the last successful write.
+        self.write_snapshot(&snapshot).await?;
+        self.inner.write().await.update_offset = offset;
+        Ok(())
     }
 
     pub async fn get_or_init_session(&self, chat_id: i64, bot: &BotConfig) -> ChatSession {
@@ -248,24 +251,39 @@ impl StateStore {
     pub async fn persist(&self) -> Result<()> {
         let _persist_guard = self.persist_lock.lock().await;
         let snapshot = self.inner.read().await.clone();
-        if let Some(parent) = self.path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        let json = serde_json::to_string_pretty(&snapshot)?;
-        let tmp_path = self.path.with_extension("json.tmp");
-        {
-            use tokio::io::AsyncWriteExt;
-            let mut opts = tokio::fs::OpenOptions::new();
-            opts.create(true).write(true).truncate(true);
-            #[cfg(unix)]
-            opts.mode(0o600);
-            let mut f = opts.open(&tmp_path).await?;
-            f.write_all(json.as_bytes()).await?;
-            f.flush().await?;
-        }
-        tokio::fs::rename(&tmp_path, &self.path).await?;
-        Ok(())
+        self.write_snapshot(&snapshot).await
     }
+
+    pub fn pending_path(&self) -> PathBuf {
+        let mut path = self.path.as_os_str().to_owned();
+        path.push(".pending");
+        path.into()
+    }
+
+    async fn write_snapshot(&self, snapshot: &BotStateFile) -> Result<()> {
+        write_atomic(&self.path, &serde_json::to_vec_pretty(snapshot)?).await
+    }
+}
+
+pub(crate) async fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    {
+        let mut opts = tokio::fs::OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts.open(&tmp).await?;
+        f.write_all(data).await?;
+        f.flush().await?;
+        f.sync_all().await?;
+    }
+    tokio::fs::rename(tmp, path).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -319,6 +337,24 @@ mod tests {
         assert!(has_backup);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn failed_offset_write_does_not_advance_the_checkpoint() {
+        let dir = std::env::temp_dir().join(format!("agy-offset-{}", std::process::id()));
+        let path = dir.join("state.json");
+        let store = StateStore::load(&path).unwrap();
+        store.set_update_offset(10).await.unwrap();
+        let tmp = path.with_extension("json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        assert!(store.set_update_offset(20).await.is_err());
+        assert_eq!(store.update_offset().await, 10);
+        std::fs::remove_dir(tmp).unwrap();
+        store.persist().await.unwrap();
+        assert_eq!(StateStore::load(&path).unwrap().update_offset().await, 10);
+        store.set_update_offset(20).await.unwrap();
+        assert_eq!(store.update_offset().await, 20);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
